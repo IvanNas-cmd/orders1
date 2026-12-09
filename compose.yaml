@@ -1,0 +1,76 @@
+services:
+  orders:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${ORDERS_HTTP_PORT:-8080}:8080"
+      - "${ORDERS_GRPC_PORT:-9090}:9090"
+    environment:
+      ORDERS_HTTP_ADDR: ${ORDERS_HTTP_ADDR:-:8080}
+      ORDERS_GRPC_ADDR: ${ORDERS_GRPC_ADDR:-:9090}
+      ORDERS_SHUTDOWN_TIMEOUT: ${ORDERS_SHUTDOWN_TIMEOUT:-10s}
+      ORDERS_LOG_LEVEL: ${ORDERS_LOG_LEVEL:-info}
+      ORDERS_TLS_CERT_FILE: ${ORDERS_TLS_CERT_FILE:-}
+      ORDERS_TLS_KEY_FILE: ${ORDERS_TLS_KEY_FILE:-}
+      ORDERS_TLS_CLIENT_CA_FILE: ${ORDERS_TLS_CLIENT_CA_FILE:-}
+      ORDERS_HEALTHCHECK_CERT_FILE: ${ORDERS_HEALTHCHECK_CERT_FILE:-}
+      ORDERS_HEALTHCHECK_KEY_FILE: ${ORDERS_HEALTHCHECK_KEY_FILE:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/orders", "healthcheck"]
+      interval: 5s
+      timeout: 2s
+      start_period: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-orders}
+      POSTGRES_USER: ${POSTGRES_USER:-orders}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-orders} -d ${POSTGRES_DB:-orders}"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:29092,PLAINTEXT_HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

@@ -30,9 +30,28 @@ race: ## Пять прогонов тестов под -race: гонки люб�
 run: ## Запустить сервис локально (подхватит .env, если он есть)
 	@set -a; [ -f .env ] && . ./.env || true; set +a; $(GO) run ./cmd/$(BINARY)
 
+.PHONY: up
+up: ## Поднять окружение в docker compose и дождаться healthy всех сервисов
+	docker compose up --build --wait
+
+.PHONY: down
+down: ## Остановить окружение в docker compose (данные Postgres сохраняются)
+	docker compose down
+
+.PHONY: down-v
+down-v: ## Остановить окружение и удалить тома с данными Postgres
+	docker compose down -v
+
 .PHONY: build
 build: ## Собрать бинарник в bin/
 	$(GO) build -o $(BIN_DIR)/$(BINARY) ./cmd/$(BINARY)
+
+.PHONY: proto
+proto: ## Сгенерировать Go-код из protobuf файлов
+	protoc -I api \
+		--go_out=. --go_opt=module=github.com/gulmix/orders \
+		--go-grpc_out=. --go-grpc_opt=module=github.com/gulmix/orders \
+		api/orders/v1/orders.proto
 
 .PHONY: fmt
 fmt: ## Отформатировать код
