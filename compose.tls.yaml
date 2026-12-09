@@ -1,0 +1,7 @@
+# Опциональный override для запуска orders с TLS/mTLS без попадания сертификатов в образ.
+# Использование:
+#   docker compose -f compose.yaml -f compose.tls.yaml up --build --wait
+services:
+  orders:
+    volumes:
+      - ./certs:/certs:ro

@@ -30,6 +30,18 @@ race: ## Пять прогонов тестов под -race: гонки люб�
 run: ## Запустить сервис локально (подхватит .env, если он есть)
 	@set -a; [ -f .env ] && . ./.env || true; set +a; $(GO) run ./cmd/$(BINARY)
 
+.PHONY: up
+up: ## Поднять окружение в docker compose и дождаться healthy всех сервисов
+	docker compose up --build --wait
+
+.PHONY: down
+down: ## Остановить окружение в docker compose (данные Postgres сохраняются)
+	docker compose down
+
+.PHONY: down-v
+down-v: ## Остановить окружение и удалить тома с данными Postgres
+	docker compose down -v
+
 .PHONY: build
 build: ## Собрать бинарник в bin/
 	$(GO) build -o $(BIN_DIR)/$(BINARY) ./cmd/$(BINARY)

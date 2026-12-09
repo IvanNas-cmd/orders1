@@ -15,6 +15,7 @@ import (
 	orderGRPCController "github.com/gulmix/orders/internal/controllers/grpc/order"
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
 	orderHTTPController "github.com/gulmix/orders/internal/controllers/http/order"
+	"github.com/gulmix/orders/internal/healthcheck"
 	orderRepo "github.com/gulmix/orders/internal/repositories/order"
 	grpcServer "github.com/gulmix/orders/internal/servers/grpc"
 	httpServer "github.com/gulmix/orders/internal/servers/http"
@@ -22,6 +23,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if err := healthcheck.Check(context.Background(), healthcheck.FromEnv()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := run(); err != nil {
 		slog.Error("сервис остановлен с ошибкой", slog.Any("error", err))
 		os.Exit(1)

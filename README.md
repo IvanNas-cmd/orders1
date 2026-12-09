@@ -104,15 +104,32 @@ models`. Домен внизу и не знает ни о ком; всё, что
 (`cp .env.example .env`) — его подхватывает `make run`. Сам сервис никаких
 файлов не читает.
 
-| Переменная                | По умолчанию | Назначение                          |
-| ------------------------- | ------------ | ----------------------------------- |
-| `ORDERS_HTTP_ADDR`        | `:8080`      | Адрес HTTP-сервера                  |
-| `ORDERS_GRPC_ADDR`        | `:9090`      | Адрес gRPC-сервера                  |
-| `ORDERS_SHUTDOWN_TIMEOUT` | `10s`        | Таймаут graceful shutdown           |
-| `ORDERS_LOG_LEVEL`        | `info`       | `debug` / `info` / `warn` / `error` |
-| `ORDERS_TLS_CERT_FILE`      | `""`         | Путь к TLS-сертификату (.pem/.crt)  |
-| `ORDERS_TLS_KEY_FILE`       | `""`         | Путь к приватному ключу TLS (.pem/.key) |
-| `ORDERS_TLS_CLIENT_CA_FILE` | `""`         | Путь к CA для проверки клиентов (mTLS)  |
+| Переменная                     | По умолчанию | Назначение                                          |
+| ------------------------------ | ------------ | --------------------------------------------------- |
+| `ORDERS_HTTP_ADDR`             | `:8080`      | Адрес HTTP-сервера                                  |
+| `ORDERS_GRPC_ADDR`             | `:9090`      | Адрес gRPC-сервера                                  |
+| `ORDERS_SHUTDOWN_TIMEOUT`      | `10s`        | Таймаут graceful shutdown                           |
+| `ORDERS_LOG_LEVEL`             | `info`       | `debug` / `info` / `warn` / `error`                 |
+| `ORDERS_TLS_CERT_FILE`         | `""`         | Путь к TLS-сертификату (.pem/.crt)                  |
+| `ORDERS_TLS_KEY_FILE`          | `""`         | Путь к приватному ключу TLS (.pem/.key)             |
+| `ORDERS_TLS_CLIENT_CA_FILE`    | `""`         | Путь к CA для проверки клиентов (mTLS)              |
+| `ORDERS_HEALTHCHECK_CERT_FILE` | `""`         | Клиентский сертификат для `orders healthcheck` mTLS |
+| `ORDERS_HEALTHCHECK_KEY_FILE`  | `""`         | Ключ клиентского сертификата для `healthcheck` mTLS |
+
+### Запуск в контейнерах (Docker Compose)
+
+```bash
+cp .env.example .env
+make up      # сборка образа, запуск postgres + kafka + orders и ожидание healthy
+make down    # остановка контейнеров (данные Postgres сохраняются в томе)
+make down-v  # остановка и полное удаление тома с данными Postgres
+```
+
+Для запуска в Docker Compose с TLS/mTLS сложите сертификаты в `./certs` (каталог в `.gitignore` и `.dockerignore`), пропишите пути `/certs/...` в `.env` и запустите с override-файлом:
+
+```bash
+docker compose -f compose.yaml -f compose.tls.yaml up --build --wait
+```
 
 ### Локальный запуск с TLS и mTLS
 
