@@ -4,6 +4,7 @@ package middlewares
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -11,6 +12,21 @@ import (
 	"github.com/gulmix/orders/internal/controllers/http/response"
 	"github.com/gulmix/orders/internal/requestid"
 )
+
+// Deprecated добавляет заголовки Deprecation (RFC 9745), Sunset (RFC 8594)
+// и Link (rel="successor-version") ко всем ответам устаревшего эндпоинта.
+func Deprecated(deprecatedAt, sunsetAt time.Time, successor string, next http.Handler) http.Handler {
+	depHeader := fmt.Sprintf("@%d", deprecatedAt.UTC().Unix())
+	sunsetHeader := sunsetAt.UTC().Format(http.TimeFormat)
+	linkHeader := fmt.Sprintf("<%s>; rel=\"successor-version\"", successor)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Deprecation", depHeader)
+		w.Header().Set("Sunset", sunsetHeader)
+		w.Header().Add("Link", linkHeader)
+		next.ServeHTTP(w, r)
+	})
+}
 
 // RequestID берёт идентификатор из заголовка или генерирует новый и кладёт
 // его в контекст: всё, что происходит внутри запроса, логируется с этим id.
