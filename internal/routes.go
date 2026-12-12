@@ -33,7 +33,7 @@ func InitRoutes(logger *slog.Logger, health *healthController.Controller, orderC
 	mux.Handle("POST /orders", deprecated(orderCtrl.Create))
 	mux.Handle("GET /orders/{id}", deprecated(orderCtrl.GetByID))
 
-	var h http.Handler = mux
+	h := middlewares.JSONMuxErrors(mux)
 	h = middlewares.Recover(logger, h)
 	h = middlewares.Logging(logger, h)
 	h = middlewares.RequestID(h)

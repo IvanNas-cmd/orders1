@@ -18,6 +18,7 @@ import (
 type mockService struct {
 	createFunc  func(customerID string, items []domain.Item) (domain.Order, error)
 	getByIDFunc func(id string) (domain.Order, error)
+	listFunc    func(customerID string, limit int, cursor string) ([]domain.Order, string, error)
 }
 
 func (m *mockService) Create(customerID string, items []domain.Item) (domain.Order, error) {
@@ -27,11 +28,23 @@ func (m *mockService) Create(customerID string, items []domain.Item) (domain.Ord
 	return domain.Order{}, nil
 }
 
+func (m *mockService) CreateWithIdempotency(scope, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error) {
+	ord, err := m.Create(customerID, items)
+	return ord, false, err
+}
+
 func (m *mockService) GetByID(id string) (domain.Order, error) {
 	if m.getByIDFunc != nil {
 		return m.getByIDFunc(id)
 	}
 	return domain.Order{}, nil
+}
+
+func (m *mockService) List(customerID string, limit int, cursor string) ([]domain.Order, string, error) {
+	if m.listFunc != nil {
+		return m.listFunc(customerID, limit, cursor)
+	}
+	return nil, "", nil
 }
 
 type errorEnvelope struct {

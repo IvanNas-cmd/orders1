@@ -16,7 +16,9 @@ import (
 // OrderService — интерфейс сервисного слоя для gRPC-контроллера.
 type OrderService interface {
 	Create(customerID string, items []domain.Item) (domain.Order, error)
+	CreateWithIdempotency(scope, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error)
 	GetByID(id string) (domain.Order, error)
+	List(customerID string, limit int, cursor string) ([]domain.Order, string, error)
 	UpdateStatus(id, newStatus string) (domain.Order, error)
 	Subscribe(orderID string) (<-chan domain.Order, func())
 }
@@ -33,21 +35,8 @@ func NewController(s OrderService) *Controller {
 }
 
 func (c *Controller) CreateOrder(ctx context.Context, req *ordersv1.CreateOrderRequest) (*ordersv1.CreateOrderResponse, error) {
-	if req.GetCustomerId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "customer_id cannot be empty")
-	}
-	if len(req.GetItems()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "order must contain at least one item")
-	}
-
 	items := make([]domain.Item, len(req.GetItems()))
 	for i, item := range req.GetItems() {
-		if item.GetQty() <= 0 {
-			return nil, status.Error(codes.InvalidArgument, "item quantity must be greater than zero")
-		}
-		if item.GetPriceCents() < 0 {
-			return nil, status.Error(codes.InvalidArgument, "price cannot be negative")
-		}
 		items[i] = domain.Item{
 			SKU:        item.GetSku(),
 			Qty:        int(item.GetQty()),
@@ -55,7 +44,7 @@ func (c *Controller) CreateOrder(ctx context.Context, req *ordersv1.CreateOrderR
 		}
 	}
 
-	ord, err := c.service.Create(req.GetCustomerId(), items)
+	ord, _, err := c.service.CreateWithIdempotency("", req.GetCustomerId(), items, req.GetRequestId())
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
@@ -77,6 +66,27 @@ func (c *Controller) GetOrder(ctx context.Context, req *ordersv1.GetOrderRequest
 
 	return &ordersv1.GetOrderResponse{
 		Order: toProtoOrder(ord),
+	}, nil
+}
+
+func (c *Controller) ListOrders(ctx context.Context, req *ordersv1.ListOrdersRequest) (*ordersv1.ListOrdersResponse, error) {
+	if req.GetPageSize() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "page_size must be non-negative")
+	}
+
+	orders, nextToken, err := c.service.List(req.GetCustomerId(), int(req.GetPageSize()), req.GetPageToken())
+	if err != nil {
+		return nil, toGRPCError(err)
+	}
+
+	protoOrders := make([]*ordersv1.Order, len(orders))
+	for i, o := range orders {
+		protoOrders[i] = toProtoOrder(o)
+	}
+
+	return &ordersv1.ListOrdersResponse{
+		Orders:        protoOrders,
+		NextPageToken: nextToken,
 	}, nil
 }
 
@@ -105,13 +115,11 @@ func (c *Controller) WatchOrder(req *ordersv1.WatchOrderRequest, stream ordersv1
 		return status.Error(codes.InvalidArgument, "id cannot be empty")
 	}
 
-	// 1. Получаем текущее состояние заказа
 	current, err := c.service.GetByID(req.GetId())
 	if err != nil {
 		return toGRPCError(err)
 	}
 
-	// 2. Первым сообщением отдаём текущий статус
 	if err := stream.Send(&ordersv1.WatchOrderResponse{
 		OrderId:   current.ID,
 		Status:    toProtoStatus(current.Status),
@@ -120,12 +128,10 @@ func (c *Controller) WatchOrder(req *ordersv1.WatchOrderRequest, stream ordersv1
 		return err
 	}
 
-	// Если заказ уже в финальном статусе — поток завершается
 	if isFinalStatus(current.Status) {
 		return nil
 	}
 
-	// 3. Подписываемся на последующие изменения статуса
 	eventCh, unsubscribe := c.service.Subscribe(req.GetId())
 	defer unsubscribe()
 
@@ -147,7 +153,6 @@ func (c *Controller) WatchOrder(req *ordersv1.WatchOrderRequest, stream ordersv1
 				return err
 			}
 
-			// Поток закрывается сам после финального статуса
 			if isFinalStatus(ord.Status) {
 				return nil
 			}
@@ -221,10 +226,16 @@ func toGRPCError(err error) error {
 		return status.Error(codes.NotFound, "order not found")
 	case errors.Is(err, domain.ErrInvalidStatusTransition):
 		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, domain.ErrEmptyCustomer),
+	case errors.Is(err, domain.ErrIdempotencyKeyInUse):
+		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, domain.ErrValidation),
+		errors.Is(err, domain.ErrEmptyCustomer),
 		errors.Is(err, domain.ErrNoItems),
 		errors.Is(err, domain.ErrInvalidQuantity),
-		errors.Is(err, domain.ErrInvalidPrice):
+		errors.Is(err, domain.ErrInvalidPrice),
+		errors.Is(err, domain.ErrInvalidIdempotencyKey),
+		errors.Is(err, domain.ErrIdempotencyKeyReused),
+		errors.Is(err, domain.ErrInvalidCursor):
 		return status.Error(codes.InvalidArgument, err.Error())
 	default:
 		return status.Error(codes.Internal, "internal server error")

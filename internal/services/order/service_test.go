@@ -34,6 +34,10 @@ func (m *mockRepo) GetByID(id string) (domain.Order, error) {
 	return o, nil
 }
 
+func (m *mockRepo) List(filter domain.ListFilter) ([]domain.Order, bool) {
+	return nil, false
+}
+
 func TestService_Create(t *testing.T) {
 	repo := newMockRepo()
 	svc := service.NewService(repo)

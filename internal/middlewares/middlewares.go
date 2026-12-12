@@ -7,11 +7,66 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gulmix/orders/internal/controllers/http/response"
 	"github.com/gulmix/orders/internal/requestid"
 )
+
+// JSONMuxErrors перехватывает текстовые ответы 404/405 от http.ServeMux
+// и отдаёт их в едином JSON-конверте, сохраняя заголовок Allow при 405.
+func JSONMuxErrors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := &muxErrorWriter{ResponseWriter: w, req: r}
+		next.ServeHTTP(rw, r)
+	})
+}
+
+type muxErrorWriter struct {
+	http.ResponseWriter
+	req         *http.Request
+	intercepted bool
+	wroteHeader bool
+}
+
+func (w *muxErrorWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *muxErrorWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+
+	ct := w.Header().Get("Content-Type")
+	isJSON := strings.HasPrefix(ct, "application/json")
+	if !isJSON && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) {
+		w.intercepted = true
+		// Удаляем заголовки, выставленные http.Error, но сохраняем Allow и X-Request-Id.
+		w.Header().Del("Content-Type")
+		w.Header().Del("X-Content-Type-Options")
+		if status == http.StatusNotFound {
+			response.Error(w.ResponseWriter, w.req, http.StatusNotFound, response.CodeNotFound, "route not found")
+		} else {
+			response.Error(w.ResponseWriter, w.req, http.StatusMethodNotAllowed, response.CodeMethodNotAllowed, "method not allowed")
+		}
+		return
+	}
+
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *muxErrorWriter) Write(p []byte) (int, error) {
+	if w.intercepted {
+		return len(p), nil
+	}
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
 
 // Deprecated добавляет заголовки Deprecation (RFC 9745), Sunset (RFC 8594)
 // и Link (rel="successor-version") ко всем ответам устаревшего эндпоинта.
