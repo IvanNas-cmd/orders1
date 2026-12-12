@@ -2,6 +2,7 @@ package order_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,26 +22,26 @@ type mockService struct {
 	listFunc    func(customerID string, limit int, cursor string) ([]domain.Order, string, error)
 }
 
-func (m *mockService) Create(customerID string, items []domain.Item) (domain.Order, error) {
+func (m *mockService) Create(_ context.Context, customerID string, items []domain.Item) (domain.Order, error) {
 	if m.createFunc != nil {
 		return m.createFunc(customerID, items)
 	}
 	return domain.Order{}, nil
 }
 
-func (m *mockService) CreateWithIdempotency(scope, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error) {
-	ord, err := m.Create(customerID, items)
+func (m *mockService) CreateWithIdempotency(ctx context.Context, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error) {
+	ord, err := m.Create(ctx, customerID, items)
 	return ord, false, err
 }
 
-func (m *mockService) GetByID(id string) (domain.Order, error) {
+func (m *mockService) GetByID(_ context.Context, id string) (domain.Order, error) {
 	if m.getByIDFunc != nil {
 		return m.getByIDFunc(id)
 	}
 	return domain.Order{}, nil
 }
 
-func (m *mockService) List(customerID string, limit int, cursor string) ([]domain.Order, string, error) {
+func (m *mockService) List(_ context.Context, customerID string, limit int, cursor string) ([]domain.Order, string, error) {
 	if m.listFunc != nil {
 		return m.listFunc(customerID, limit, cursor)
 	}

@@ -183,6 +183,10 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setEnv(t, tt.env)
 
+			if tt.want.OIDCAudience == "" && !tt.wantErr {
+				tt.want.OIDCAudience = "orders"
+			}
+
 			got, err := Load()
 			if tt.wantErr {
 				if err == nil {
@@ -236,6 +240,9 @@ func setEnv(t *testing.T, env map[string]string) {
 		"ORDERS_TLS_CERT_FILE",
 		"ORDERS_TLS_KEY_FILE",
 		"ORDERS_TLS_CLIENT_CA_FILE",
+		"ORDERS_OIDC_ISSUER",
+		"ORDERS_OIDC_DISCOVERY_URL",
+		"ORDERS_OIDC_AUDIENCE",
 	} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {

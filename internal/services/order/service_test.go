@@ -1,12 +1,21 @@
 package order_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
+	"github.com/gulmix/orders/internal/auth"
 	domain "github.com/gulmix/orders/internal/models/order"
 	service "github.com/gulmix/orders/internal/services/order"
 )
+
+func supportCtx() context.Context {
+	return auth.WithPrincipal(context.Background(), auth.Principal{
+		Subject: "support_1",
+		Role:    auth.RoleSupport,
+	})
+}
 
 type mockRepo struct {
 	saved  map[string]domain.Order
@@ -49,7 +58,7 @@ func TestService_Create(t *testing.T) {
 		{SKU: "book", Qty: 2, PriceCents: 1500},
 	}
 
-	ord, err := svc.Create("cust_1", items)
+	ord, err := svc.Create(supportCtx(), "cust_1", items)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -76,7 +85,7 @@ func TestService_Create_ValidationError(t *testing.T) {
 	svc := service.NewService(repo)
 
 	// Ошибка валидации: пустой customer_id
-	_, err := svc.Create("", []domain.Item{{SKU: "book", Qty: 1, PriceCents: 100}})
+	_, err := svc.Create(supportCtx(), "", []domain.Item{{SKU: "book", Qty: 1, PriceCents: 100}})
 	if !errors.Is(err, domain.ErrEmptyCustomer) {
 		t.Fatalf("expected ErrEmptyCustomer, got: %v", err)
 	}
@@ -98,7 +107,7 @@ func TestService_GetByID(t *testing.T) {
 	}
 	repo.Save(ord)
 
-	got, err := svc.GetByID("ord_existing")
+	got, err := svc.GetByID(supportCtx(), "ord_existing")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -106,7 +115,7 @@ func TestService_GetByID(t *testing.T) {
 		t.Errorf("got ID = %q, want 'ord_existing'", got.ID)
 	}
 
-	_, err = svc.GetByID("ord_non_existing")
+	_, err = svc.GetByID(supportCtx(), "ord_non_existing")
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("expected ErrNotFound, got: %v", err)
 	}
@@ -132,7 +141,7 @@ func TestService_UpdateStatus(t *testing.T) {
 	}
 
 	// Успешный переход created -> paid
-	updated, err := svc.UpdateStatus("ord_1", domain.StatusPaid)
+	updated, err := svc.UpdateStatus(supportCtx(), "ord_1", domain.StatusPaid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -151,7 +160,7 @@ func TestService_UpdateStatus(t *testing.T) {
 	}
 
 	// Недопустимый переход paid -> created
-	_, err = svc.UpdateStatus("ord_1", domain.StatusCreated)
+	_, err = svc.UpdateStatus(supportCtx(), "ord_1", domain.StatusCreated)
 	if !errors.Is(err, domain.ErrInvalidStatusTransition) {
 		t.Errorf("expected ErrInvalidStatusTransition, got %v", err)
 	}
@@ -179,15 +188,15 @@ func TestService_SlowSubscriber(t *testing.T) {
 
 	// Выполняем цепочку быстрых обновлений без вычитывания из ch:
 	// created -> paid -> shipped -> delivered
-	_, err := svc.UpdateStatus("ord_slow", domain.StatusPaid)
+	_, err := svc.UpdateStatus(supportCtx(), "ord_slow", domain.StatusPaid)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	_, err = svc.UpdateStatus("ord_slow", domain.StatusShipped)
+	_, err = svc.UpdateStatus(supportCtx(), "ord_slow", domain.StatusShipped)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	_, err = svc.UpdateStatus("ord_slow", domain.StatusDelivered)
+	_, err = svc.UpdateStatus(supportCtx(), "ord_slow", domain.StatusDelivered)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

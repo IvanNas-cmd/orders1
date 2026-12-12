@@ -45,13 +45,18 @@ jobs:
           version: "v1.50.0"
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Установить vacuum (OpenAPI linter)
-        run: go install github.com/daveshanley/vacuum@v0.16.10
+      - name: Установить vacuum (OpenAPI linter) и gitleaks
+        run: |
+          go install github.com/daveshanley/vacuum@v0.16.10
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
 
       - name: Проверка контрактов (buf lint, buf breaking, OpenAPI)
         env:
           BUF_BASE_REF: ${{ github.base_ref || 'main' }}
         run: make lint-api
+
+      - name: Проверка истории на секреты (gitleaks)
+        run: make lint-secrets
 
   test:
     name: Тесты

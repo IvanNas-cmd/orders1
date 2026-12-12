@@ -21,6 +21,7 @@ import (
 
 	"github.com/gulmix/orders/internal"
 	ordersv1 "github.com/gulmix/orders/internal/api/orders/v1"
+	"github.com/gulmix/orders/internal/auth"
 	grpcOrderCtrl "github.com/gulmix/orders/internal/controllers/grpc/order"
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
 	orderController "github.com/gulmix/orders/internal/controllers/http/order"
@@ -39,6 +40,13 @@ type apiErrorEnvelope struct {
 	} `json:"error"`
 }
 
+func testSupportCtx() context.Context {
+	return auth.WithPrincipal(context.Background(), auth.Principal{
+		Subject: "support_test",
+		Role:    auth.RoleSupport,
+	})
+}
+
 func setupAppWithDeps() (http.Handler, *orderService.Service, *orderRepo.Repository, *grpcOrderCtrl.Controller) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	health := healthController.NewController()
@@ -46,7 +54,7 @@ func setupAppWithDeps() (http.Handler, *orderService.Service, *orderRepo.Reposit
 	svc := orderService.NewService(repo)
 	httpCtrl := orderController.NewController(svc)
 	grpcCtrl := grpcOrderCtrl.NewController(svc)
-	return internal.InitRoutes(logger, health, httpCtrl), svc, repo, grpcCtrl
+	return withSupportPrincipal(internal.InitRoutes(logger, health, httpCtrl, nil)), svc, repo, grpcCtrl
 }
 
 // 1. Главный тест идемпотентности: 50 горутин одновременно шлют POST /v1/orders с одним ключом.
@@ -88,7 +96,7 @@ func TestIdempotency_50ConcurrentRequests(t *testing.T) {
 	wg.Wait()
 
 	// В хранилище ровно один заказ.
-	orders, _, err := svc.List("cust_race", 100, "")
+	orders, _, err := svc.List(testSupportCtx(), "cust_race", 100, "")
 	if err != nil {
 		t.Fatalf("svc.List failed: %v", err)
 	}
@@ -232,7 +240,7 @@ func TestIdempotency_ScenariosAndCrossProtocol(t *testing.T) {
 		}
 
 		// Кросс-протокольность: тот же request_id по gRPC с тем же телом возвращает тот же заказ
-		grpcResp, err := grpcCtrl.CreateOrder(context.Background(), &ordersv1.CreateOrderRequest{
+		grpcResp, err := grpcCtrl.CreateOrder(testSupportCtx(), &ordersv1.CreateOrderRequest{
 			CustomerId: "cust_cp",
 			Items:      []*ordersv1.Item{{Sku: "book", Qty: 2, PriceCents: 500}},
 			RequestId:  key,
@@ -245,7 +253,7 @@ func TestIdempotency_ScenariosAndCrossProtocol(t *testing.T) {
 		}
 
 		// gRPC с тем же request_id, но другим телом -> InvalidArgument
-		_, err = grpcCtrl.CreateOrder(context.Background(), &ordersv1.CreateOrderRequest{
+		_, err = grpcCtrl.CreateOrder(testSupportCtx(), &ordersv1.CreateOrderRequest{
 			CustomerId: "cust_cp",
 			Items:      []*ordersv1.Item{{Sku: "other", Qty: 1, PriceCents: 500}},
 			RequestId:  key,
@@ -324,7 +332,7 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 
 		originalIDs := make([]string, 0, 95)
 		for i := 0; i < 95; i++ {
-			ord, err := svc.Create("cust_page", []domain.Item{{SKU: "item", Qty: 1, PriceCents: 100}})
+			ord, err := svc.Create(testSupportCtx(), "cust_page", []domain.Item{{SKU: "item", Qty: 1, PriceCents: 100}})
 			if err != nil {
 				t.Fatalf("create order %d: %v", i, err)
 			}
@@ -360,7 +368,7 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 			pages++
 
 			// Между запросами страниц добавляем новые заказы — они НЕ должны сдвинуть курсор!
-			if _, err := svc.Create("cust_page", []domain.Item{{SKU: "new", Qty: 1, PriceCents: 50}}); err != nil {
+			if _, err := svc.Create(testSupportCtx(), "cust_page", []domain.Item{{SKU: "new", Qty: 1, PriceCents: 50}}); err != nil {
 				t.Fatalf("concurrent insert failed: %v", err)
 			}
 
@@ -382,7 +390,7 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 		}
 
 		// Проверяем gRPC ListOrders + неверный токен -> InvalidArgument
-		grpcList, err := grpcCtrl.ListOrders(context.Background(), &ordersv1.ListOrdersRequest{
+		grpcList, err := grpcCtrl.ListOrders(testSupportCtx(), &ordersv1.ListOrdersRequest{
 			CustomerId: "cust_page",
 			PageSize:   10,
 		})
@@ -392,7 +400,7 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 		if len(grpcList.GetOrders()) != 10 || grpcList.GetNextPageToken() == "" {
 			t.Errorf("unexpected gRPC ListOrders page: len=%d next=%q", len(grpcList.GetOrders()), grpcList.GetNextPageToken())
 		}
-		_, err = grpcCtrl.ListOrders(context.Background(), &ordersv1.ListOrdersRequest{
+		_, err = grpcCtrl.ListOrders(testSupportCtx(), &ordersv1.ListOrdersRequest{
 			PageToken: "!!!not-base64!!!",
 		})
 		if status.Code(err) != codes.InvalidArgument {
@@ -413,7 +421,7 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 		const total = 15
 		wantIDs := make([]string, 0, total)
 		for i := 0; i < total; i++ {
-			ord, err := svc.Create("cust_same_ts", []domain.Item{{SKU: "item", Qty: 1, PriceCents: 10}})
+			ord, err := svc.Create(testSupportCtx(), "cust_same_ts", []domain.Item{{SKU: "item", Qty: 1, PriceCents: 10}})
 			if err != nil {
 				t.Fatalf("create %d: %v", i, err)
 			}
@@ -451,8 +459,8 @@ func TestCursorPagination_95OrdersUnderWritesAndEqualTimestamps(t *testing.T) {
 
 	t.Run("invalid cursor, cross-customer cursor, and limit validation", func(t *testing.T) {
 		app, svc, _, _ := setupAppWithDeps()
-		_, _ = svc.Create("cust_a", []domain.Item{{SKU: "a", Qty: 1, PriceCents: 10}})
-		_, _ = svc.Create("cust_a", []domain.Item{{SKU: "b", Qty: 1, PriceCents: 10}})
+		_, _ = svc.Create(testSupportCtx(), "cust_a", []domain.Item{{SKU: "a", Qty: 1, PriceCents: 10}})
+		_, _ = svc.Create(testSupportCtx(), "cust_a", []domain.Item{{SKU: "b", Qty: 1, PriceCents: 10}})
 
 		// Битый курсор -> 400 invalid_cursor
 		recBad := httptest.NewRecorder()

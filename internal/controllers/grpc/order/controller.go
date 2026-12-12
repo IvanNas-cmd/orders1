@@ -15,11 +15,11 @@ import (
 
 // OrderService — интерфейс сервисного слоя для gRPC-контроллера.
 type OrderService interface {
-	Create(customerID string, items []domain.Item) (domain.Order, error)
-	CreateWithIdempotency(scope, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error)
-	GetByID(id string) (domain.Order, error)
-	List(customerID string, limit int, cursor string) ([]domain.Order, string, error)
-	UpdateStatus(id, newStatus string) (domain.Order, error)
+	Create(ctx context.Context, customerID string, items []domain.Item) (domain.Order, error)
+	CreateWithIdempotency(ctx context.Context, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error)
+	GetByID(ctx context.Context, id string) (domain.Order, error)
+	List(ctx context.Context, customerID string, limit int, cursor string) ([]domain.Order, string, error)
+	UpdateStatus(ctx context.Context, id, newStatus string) (domain.Order, error)
 	Subscribe(orderID string) (<-chan domain.Order, func())
 }
 
@@ -44,7 +44,7 @@ func (c *Controller) CreateOrder(ctx context.Context, req *ordersv1.CreateOrderR
 		}
 	}
 
-	ord, _, err := c.service.CreateWithIdempotency("", req.GetCustomerId(), items, req.GetRequestId())
+	ord, _, err := c.service.CreateWithIdempotency(ctx, req.GetCustomerId(), items, req.GetRequestId())
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
@@ -59,7 +59,7 @@ func (c *Controller) GetOrder(ctx context.Context, req *ordersv1.GetOrderRequest
 		return nil, status.Error(codes.InvalidArgument, "id cannot be empty")
 	}
 
-	ord, err := c.service.GetByID(req.GetId())
+	ord, err := c.service.GetByID(ctx, req.GetId())
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
@@ -74,7 +74,7 @@ func (c *Controller) ListOrders(ctx context.Context, req *ordersv1.ListOrdersReq
 		return nil, status.Error(codes.InvalidArgument, "page_size must be non-negative")
 	}
 
-	orders, nextToken, err := c.service.List(req.GetCustomerId(), int(req.GetPageSize()), req.GetPageToken())
+	orders, nextToken, err := c.service.List(ctx, req.GetCustomerId(), int(req.GetPageSize()), req.GetPageToken())
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
@@ -100,7 +100,7 @@ func (c *Controller) UpdateOrderStatus(ctx context.Context, req *ordersv1.Update
 		return nil, err
 	}
 
-	ord, err := c.service.UpdateStatus(req.GetId(), domainStatus)
+	ord, err := c.service.UpdateStatus(ctx, req.GetId(), domainStatus)
 	if err != nil {
 		return nil, toGRPCError(err)
 	}
@@ -115,7 +115,7 @@ func (c *Controller) WatchOrder(req *ordersv1.WatchOrderRequest, stream ordersv1
 		return status.Error(codes.InvalidArgument, "id cannot be empty")
 	}
 
-	current, err := c.service.GetByID(req.GetId())
+	current, err := c.service.GetByID(stream.Context(), req.GetId())
 	if err != nil {
 		return toGRPCError(err)
 	}
@@ -222,6 +222,10 @@ func fromProtoStatus(s ordersv1.OrderStatus) (string, error) {
 
 func toGRPCError(err error) error {
 	switch {
+	case errors.Is(err, domain.ErrUnauthorized):
+		return status.Error(codes.Unauthenticated, "unauthorized")
+	case errors.Is(err, domain.ErrForbidden):
+		return status.Error(codes.PermissionDenied, "access denied")
 	case errors.Is(err, domain.ErrNotFound):
 		return status.Error(codes.NotFound, "order not found")
 	case errors.Is(err, domain.ErrInvalidStatusTransition):

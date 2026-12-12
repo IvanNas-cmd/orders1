@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	ordersv1 "github.com/gulmix/orders/internal/api/orders/v1"
+	"github.com/gulmix/orders/internal/auth"
 )
 
 // Server управляет жизненным циклом gRPC-сервера.
@@ -23,17 +24,24 @@ type Server struct {
 	shutdownTimeout time.Duration
 }
 
-// NewServer конфигурирует gRPC-сервер с поддержкой reflection и TLS/mTLS (если tlsConfig != nil).
+// NewServer конфигурирует gRPC-сервер с поддержкой reflection, TLS/mTLS и OIDC-аутентификации.
 func NewServer(
 	addr string,
 	orderServiceServer ordersv1.OrderServiceServer,
 	logger *slog.Logger,
 	shutdownTimeout time.Duration,
 	tlsConfig *tls.Config,
+	verifier auth.TokenVerifier,
 ) (*Server, error) {
 	var opts []grpc.ServerOption
 	if tlsConfig != nil {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(tlsConfig)))
+	}
+	if verifier != nil {
+		opts = append(opts,
+			grpc.UnaryInterceptor(auth.UnaryServerInterceptor(verifier)),
+			grpc.StreamInterceptor(auth.StreamServerInterceptor(verifier)),
+		)
 	}
 
 	grpcServer := grpc.NewServer(opts...)

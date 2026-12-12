@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	ordersv1 "github.com/gulmix/orders/internal/api/orders/v1"
+	"github.com/gulmix/orders/internal/auth"
 	grpcController "github.com/gulmix/orders/internal/controllers/grpc/order"
 	domain "github.com/gulmix/orders/internal/models/order"
 	orderRepo "github.com/gulmix/orders/internal/repositories/order"
@@ -23,11 +24,33 @@ import (
 
 const bufSize = 1024 * 1024
 
+type testSupportStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *testSupportStream) Context() context.Context { return s.ctx }
+
+func supportCtx() context.Context {
+	return auth.WithPrincipal(context.Background(), auth.Principal{
+		Subject: "support_test",
+		Role:    auth.RoleSupport,
+	})
+}
+
 func setupGRPCTest(t *testing.T) (ordersv1.OrderServiceClient, *orderService.Service, func()) {
 	t.Helper()
 
 	lis := bufconn.Listen(bufSize)
-	s := grpc.NewServer()
+	s := grpc.NewServer(
+		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+			return handler(auth.WithPrincipal(ctx, auth.Principal{Subject: "support_test", Role: auth.RoleSupport}), req)
+		}),
+		grpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			ctx := auth.WithPrincipal(ss.Context(), auth.Principal{Subject: "support_test", Role: auth.RoleSupport})
+			return handler(srv, &testSupportStream{ServerStream: ss, ctx: ctx})
+		}),
+	)
 
 	repo := orderRepo.NewRepository()
 	svc := orderService.NewService(repo)
@@ -369,7 +392,7 @@ func TestCrossProtocol_HTTPAndGRPC(t *testing.T) {
 	defer cleanup()
 
 	// 1. Создаём заказ через сервисный слой (аналог вызова HTTP-контроллера)
-	httpCreated, err := svc.Create("cust_http", []domain.Item{
+	httpCreated, err := svc.Create(supportCtx(), "cust_http", []domain.Item{
 		{SKU: "item_http", Qty: 2, PriceCents: 1000},
 	})
 	if err != nil {
@@ -395,7 +418,7 @@ func TestCrossProtocol_HTTPAndGRPC(t *testing.T) {
 	}
 
 	// 4. Проверяем, что в сервисном слое статус изменился на "paid"
-	httpGot, err := svc.GetByID(httpCreated.ID)
+	httpGot, err := svc.GetByID(supportCtx(), httpCreated.ID)
 	if err != nil {
 		t.Fatalf("svc.GetByID failed: %v", err)
 	}

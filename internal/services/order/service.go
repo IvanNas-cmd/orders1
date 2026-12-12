@@ -2,12 +2,14 @@
 package order
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/gulmix/orders/internal/auth"
 	domain "github.com/gulmix/orders/internal/models/order"
 )
 
@@ -73,19 +75,29 @@ func (s *Service) SetIdempotencyStore(store IdempotencyStore) {
 	s.idempotency = store
 }
 
-func (s *Service) Create(customerID string, items []domain.Item) (domain.Order, error) {
-	ord, _, err := s.CreateWithIdempotency("", customerID, items, "")
+func (s *Service) Create(ctx context.Context, customerID string, items []domain.Item) (domain.Order, error) {
+	ord, _, err := s.CreateWithIdempotency(ctx, customerID, items, "")
 	return ord, err
 }
 
-// CreateWithIdempotency создаёт заказ с необязательной защитой по ключу идемпотентности.
-// Возвращает заказ, признак повтора (replayed) и ошибку.
+// CreateWithIdempotency создаёт заказ с проверкой прав доступа и необязательным ключом идемпотентности.
+// Ключ идемпотентности изолирован в пределах субъекта (p.Subject).
 func (s *Service) CreateWithIdempotency(
-	scope, customerID string,
+	ctx context.Context,
+	customerID string,
 	items []domain.Item,
 	idempotencyKey string,
 ) (domain.Order, bool, error) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return domain.Order{}, false, domain.ErrUnauthorized
+	}
+	if customerID != "" && !p.CanCreateFor(customerID) {
+		return domain.Order{}, false, domain.ErrForbidden
+	}
+
 	now := s.clock().UTC()
+	scope := p.Subject
 
 	if idempotencyKey != "" {
 		if err := ValidateIdempotencyKey(idempotencyKey); err != nil {
@@ -134,13 +146,36 @@ func (s *Service) CreateWithIdempotency(
 	return *ord, false, nil
 }
 
-func (s *Service) GetByID(id string) (domain.Order, error) {
-	return s.repo.GetByID(id)
+// GetByID возвращает заказ, если субъект имеет право его видеть.
+// Чужой заказ для customer возвращает ErrNotFound (защита от IDOR).
+func (s *Service) GetByID(ctx context.Context, id string) (domain.Order, error) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return domain.Order{}, domain.ErrUnauthorized
+	}
+
+	ord, err := s.repo.GetByID(id)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if !p.CanRead(ord.CustomerID) {
+		return domain.Order{}, domain.ErrNotFound
+	}
+	return ord, nil
 }
 
 // List возвращает страницу заказов в порядке created_at DESC, id DESC и курсор следующей страницы.
-// limit == 0 означает значение по умолчанию (20).
-func (s *Service) List(customerID string, limit int, cursor string) ([]domain.Order, string, error) {
+// Для роли customer фильтр customer_id всегда принудительно равен p.Subject.
+func (s *Service) List(ctx context.Context, customerID string, limit int, cursor string) ([]domain.Order, string, error) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return nil, "", domain.ErrUnauthorized
+	}
+
+	if p.Role == auth.RoleCustomer {
+		customerID = p.Subject
+	}
+
 	if limit == 0 {
 		limit = defaultListLimit
 	}
@@ -181,8 +216,16 @@ func (s *Service) List(customerID string, limit int, cursor string) ([]domain.Or
 	return orders, nextCursor, nil
 }
 
-// UpdateStatus обновляет статус существующего заказа и уведомляет подписчиков.
-func (s *Service) UpdateStatus(id, newStatus string) (domain.Order, error) {
+// UpdateStatus обновляет статус заказа (доступно только роли support) и уведомляет подписчиков.
+func (s *Service) UpdateStatus(ctx context.Context, id, newStatus string) (domain.Order, error) {
+	p, ok := auth.FromContext(ctx)
+	if !ok {
+		return domain.Order{}, domain.ErrUnauthorized
+	}
+	if !p.CanUpdateStatus() {
+		return domain.Order{}, domain.ErrForbidden
+	}
+
 	ord, err := s.repo.GetByID(id)
 	if err != nil {
 		return domain.Order{}, err

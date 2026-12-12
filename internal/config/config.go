@@ -37,6 +37,12 @@ type Config struct {
 	TLSKeyFile string
 	// TLSClientCAFile — путь к сертификату CA для проверки клиентов (mTLS).
 	TLSClientCAFile string
+	// OIDCIssuer — ожидаемый issuer (iss) в JWT-токенах.
+	OIDCIssuer string
+	// OIDCDiscoveryURL — опциональный внутренний URL для OIDC discovery (внутри compose).
+	OIDCDiscoveryURL string
+	// OIDCAudience — ожидаемое значение aud в JWT-токенах.
+	OIDCAudience string
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -48,6 +54,7 @@ func Load() (Config, error) {
 		GRPCAddr:        env("ORDERS_GRPC_ADDR", ":9090"),
 		ShutdownTimeout: 10 * time.Second,
 		LogLevel:        slog.LevelInfo,
+		OIDCAudience:    env("ORDERS_OIDC_AUDIENCE", "orders"),
 	}
 
 	if raw, ok := os.LookupEnv("ORDERS_SHUTDOWN_TIMEOUT"); ok {
@@ -69,6 +76,8 @@ func Load() (Config, error) {
 	cfg.TLSCertFile = os.Getenv("ORDERS_TLS_CERT_FILE")
 	cfg.TLSKeyFile = os.Getenv("ORDERS_TLS_KEY_FILE")
 	cfg.TLSClientCAFile = os.Getenv("ORDERS_TLS_CLIENT_CA_FILE")
+	cfg.OIDCIssuer = os.Getenv("ORDERS_OIDC_ISSUER")
+	cfg.OIDCDiscoveryURL = os.Getenv("ORDERS_OIDC_DISCOVERY_URL")
 
 	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
 		return Config{}, ErrTLSPair

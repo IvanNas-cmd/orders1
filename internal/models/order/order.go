@@ -14,6 +14,8 @@ import (
 
 var (
 	ErrNotFound                = errors.New("order not found")
+	ErrUnauthorized            = errors.New("unauthorized")
+	ErrForbidden               = errors.New("forbidden")
 	ErrValidation              = errors.New("validation error")
 	ErrEmptyCustomer           = errors.New("customer_id cannot be empty")
 	ErrNoItems                 = errors.New("order must contain at least one item")

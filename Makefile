@@ -11,6 +11,7 @@ GOLANGCI_LINT  ?= golangci-lint
 GOLANGCI_VER   := v2.12.2
 BUF            ?= buf
 VACUUM         ?= vacuum
+GITLEAKS       ?= gitleaks
 BUF_BASE_REF   ?= main
 
 .PHONY: help
@@ -19,7 +20,7 @@ help: ## Показать все команды
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: check
-check: tidy-check fmt-check lint lint-api test ## Главная команда: ровно то же, что гоняет CI
+check: tidy-check fmt-check lint lint-api lint-secrets test ## Главная команда: ровно то же, что гоняет CI
 
 .PHONY: test
 test: ## Тесты под -race с покрытием
@@ -98,6 +99,12 @@ lint-api: ## Проверка контрактов: buf lint, buf breaking и л
 	fi
 	$(VACUUM) lint --fail-severity error api/openapi.yaml
 
+.PHONY: lint-secrets
+lint-secrets: ## Проверка репозитория и истории на утечку секретов (gitleaks)
+	@command -v $(GITLEAKS) >/dev/null || { \
+		echo "gitleaks не найден. Установите: make tools"; exit 1; }
+	$(GITLEAKS) detect --source . --no-banner
+
 .PHONY: tidy
 tidy: ## Привести go.mod/go.sum в порядок
 	$(GO) mod tidy
@@ -112,10 +119,11 @@ cover: test ## Открыть отчёт о покрытии в браузере
 	$(GO) tool cover -html=$(COVER_FILE)
 
 .PHONY: tools
-tools: ## Поставить golangci-lint, buf и vacuum
+tools: ## Поставить golangci-lint, buf, vacuum и gitleaks
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VER)
 	$(GO) install github.com/bufbuild/buf/cmd/buf@v1.50.0
 	$(GO) install github.com/daveshanley/vacuum@v0.16.10
+	$(GO) install github.com/zricethezav/gitleaks/v8@v8.24.2
 
 .PHONY: clean
 clean: ## Удалить сборку и отчёты

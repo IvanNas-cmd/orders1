@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/gulmix/orders/internal"
+	"github.com/gulmix/orders/internal/auth"
 	"github.com/gulmix/orders/internal/config"
 	orderGRPCController "github.com/gulmix/orders/internal/controllers/grpc/order"
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
@@ -63,12 +64,25 @@ func run() error {
 	orderHTTPCtrl := orderHTTPController.NewController(service)
 	orderGRPCCtrl := orderGRPCController.NewController(service)
 
+	var verifier auth.TokenVerifier
+	if cfg.OIDCIssuer != "" {
+		v, authErr := auth.NewOIDCVerifier(auth.VerifierConfig{
+			Issuer:       cfg.OIDCIssuer,
+			DiscoveryURL: cfg.OIDCDiscoveryURL,
+			Audience:     cfg.OIDCAudience,
+		})
+		if authErr != nil {
+			return fmt.Errorf("инициализация OIDC: %w", authErr)
+		}
+		verifier = v
+	}
+
 	// 4. HTTP-сервер
-	httpHandler := internal.InitRoutes(logger, healthCtrl, orderHTTPCtrl)
+	httpHandler := internal.InitRoutes(logger, healthCtrl, orderHTTPCtrl, verifier)
 	httpSrv := httpServer.NewServer(cfg.HTTPAddr, httpHandler, logger, cfg.ShutdownTimeout, tlsConfig)
 
-	// 5. gRPC-сервер с reflection и TLS/mTLS
-	grpcSrv, err := grpcServer.NewServer(cfg.GRPCAddr, orderGRPCCtrl, logger, cfg.ShutdownTimeout, tlsConfig)
+	// 5. gRPC-сервер с reflection, TLS/mTLS и OIDC-проверкой токенов
+	grpcSrv, err := grpcServer.NewServer(cfg.GRPCAddr, orderGRPCCtrl, logger, cfg.ShutdownTimeout, tlsConfig, verifier)
 	if err != nil {
 		return err
 	}

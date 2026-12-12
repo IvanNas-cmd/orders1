@@ -9,13 +9,21 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	ordersv1 "github.com/gulmix/orders/internal/api/orders/v1"
+	"github.com/gulmix/orders/internal/auth"
 	grpcController "github.com/gulmix/orders/internal/controllers/grpc/order"
 	orderRepo "github.com/gulmix/orders/internal/repositories/order"
 	grpcServer "github.com/gulmix/orders/internal/servers/grpc"
 	orderService "github.com/gulmix/orders/internal/services/order"
 )
+
+type staticVerifier struct{ p auth.Principal }
+
+func (v staticVerifier) Verify(_ context.Context, _ string) (auth.Principal, error) {
+	return v.p, nil
+}
 
 func TestServer_StartAndGracefulStop(t *testing.T) {
 	repo := orderRepo.NewRepository()
@@ -23,7 +31,14 @@ func TestServer_StartAndGracefulStop(t *testing.T) {
 	ctrl := grpcController.NewController(svc)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	srv, err := grpcServer.NewServer("127.0.0.1:0", ctrl, logger, 2*time.Second, nil)
+	srv, err := grpcServer.NewServer(
+		"127.0.0.1:0",
+		ctrl,
+		logger,
+		2*time.Second,
+		nil,
+		staticVerifier{p: auth.Principal{Subject: "cust_srv_test", Role: auth.RoleCustomer}},
+	)
 	if err != nil {
 		t.Fatalf("failed to create server: %v", err)
 	}
@@ -42,7 +57,10 @@ func TestServer_StartAndGracefulStop(t *testing.T) {
 	defer conn.Close()
 
 	client := ordersv1.NewOrderServiceClient(conn)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(
+		metadata.NewOutgoingContext(context.Background(), metadata.Pairs("authorization", "Bearer test-token")),
+		2*time.Second,
+	)
 	defer cancel()
 
 	_, err = client.CreateOrder(ctx, &ordersv1.CreateOrderRequest{

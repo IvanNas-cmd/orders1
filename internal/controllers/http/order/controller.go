@@ -1,6 +1,7 @@
 package order
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -48,10 +49,10 @@ type ListOrdersResponse struct {
 
 // OrderService — интерфейс сервисного слоя для HTTP-контроллера.
 type OrderService interface {
-	Create(customerID string, items []domain.Item) (domain.Order, error)
-	CreateWithIdempotency(scope, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error)
-	GetByID(id string) (domain.Order, error)
-	List(customerID string, limit int, cursor string) ([]domain.Order, string, error)
+	Create(ctx context.Context, customerID string, items []domain.Item) (domain.Order, error)
+	CreateWithIdempotency(ctx context.Context, customerID string, items []domain.Item, idempotencyKey string) (domain.Order, bool, error)
+	GetByID(ctx context.Context, id string) (domain.Order, error)
+	List(ctx context.Context, customerID string, limit int, cursor string) ([]domain.Order, string, error)
 }
 
 // Controller принимает HTTP-запросы и вызывает сервис.
@@ -120,7 +121,7 @@ func (c *Controller) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ord, replayed, err := c.service.CreateWithIdempotency("", req.CustomerID, items, idempotencyKey)
+	ord, replayed, err := c.service.CreateWithIdempotency(r.Context(), req.CustomerID, items, idempotencyKey)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -136,7 +137,7 @@ func (c *Controller) Create(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) GetByID(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
-	ord, err := c.service.GetByID(id)
+	ord, err := c.service.GetByID(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -170,7 +171,7 @@ func (c *Controller) List(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	orders, nextCursor, err := c.service.List(customerID, limit, cursor)
+	orders, nextCursor, err := c.service.List(r.Context(), customerID, limit, cursor)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -208,6 +209,11 @@ func writeDomainError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 
 	switch {
+	case errors.Is(err, domain.ErrUnauthorized):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		response.Error(w, r, http.StatusUnauthorized, response.CodeUnauthorized, "unauthorized")
+	case errors.Is(err, domain.ErrForbidden):
+		response.Error(w, r, http.StatusForbidden, response.CodeForbidden, "access denied")
 	case errors.Is(err, domain.ErrNotFound):
 		response.Error(w, r, http.StatusNotFound, response.CodeNotFound, "order not found")
 	case errors.Is(err, domain.ErrInvalidIdempotencyKey):

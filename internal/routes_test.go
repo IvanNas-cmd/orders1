@@ -10,12 +10,23 @@ import (
 	"testing"
 
 	"github.com/gulmix/orders/internal"
+	"github.com/gulmix/orders/internal/auth"
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
 	orderController "github.com/gulmix/orders/internal/controllers/http/order"
 	orderRepo "github.com/gulmix/orders/internal/repositories/order"
 	"github.com/gulmix/orders/internal/requestid"
 	orderService "github.com/gulmix/orders/internal/services/order"
 )
+
+func withSupportPrincipal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := auth.WithPrincipal(r.Context(), auth.Principal{
+			Subject: "support_test",
+			Role:    auth.RoleSupport,
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
 
 func setupTestApp() http.Handler {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -24,7 +35,7 @@ func setupTestApp() http.Handler {
 	service := orderService.NewService(repo)
 	orderCtrl := orderController.NewController(service)
 
-	return internal.InitRoutes(logger, health, orderCtrl)
+	return withSupportPrincipal(internal.InitRoutes(logger, health, orderCtrl, nil))
 }
 
 func TestHealth(t *testing.T) {
