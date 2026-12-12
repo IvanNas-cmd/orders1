@@ -1,0 +1,599 @@
+openapi: 3.0.3
+info:
+  title: Orders API
+  version: 1.0.0
+  description: HTTP API сервиса заказов с версионированием, идемпотентностью и курсорной пагинацией.
+  contact:
+    name: Orders Team
+
+servers:
+  - url: http://localhost:8080
+    description: Локальный сервер разработки
+
+tags:
+  - name: health
+    description: Проверка состояния сервиса
+  - name: orders
+    description: Управление заказами (v1)
+  - name: orders-legacy
+    description: Устаревшие эндпоинты без префикса /v1
+
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags:
+        - health
+      summary: Проверка жизнеспособности сервиса
+      description: Возвращает 200 OK, если процесс сервиса запущен и принимает запросы.
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/orders:
+    post:
+      operationId: createOrderV1
+      tags:
+        - orders
+      summary: Создать заказ
+      description: Создаёт новый заказ. Поддерживает заголовок Idempotency-Key для безопасных повторов.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            example:
+              customer_id: cust_1
+              items:
+                - sku: book
+                  qty: 2
+                  price_cents: 1500
+      responses:
+        '201':
+          description: Заказ создан (или возвращён сохранённый ответ по Idempotency-Key)
+          headers:
+            Location:
+              description: URI созданного заказа
+              schema:
+                type: string
+                example: /v1/orders/ord_1a2b3c4d
+            Idempotent-Replayed:
+              description: Присутствует со значением "true", если ответ возвращён повторно по Idempotency-Key
+              schema:
+                type: string
+                enum:
+                  - 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      operationId: listOrdersV1
+      tags:
+        - orders
+      summary: Получить список заказов с курсорной пагинацией
+      description: Возвращает заказы, отсортированные по created_at DESC, id DESC.
+      parameters:
+        - name: customer_id
+          in: query
+          required: false
+          description: Фильтр по идентификатору клиента
+          schema:
+            type: string
+            example: cust_1
+        - name: limit
+          in: query
+          required: false
+          description: Размер страницы (по умолчанию 20, максимум 100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+            example: 20
+        - name: cursor
+          in: query
+          required: false
+          description: Непрозрачный курсор следующей страницы
+          schema:
+            type: string
+            example: eyJjIjoiMjAyNi0xMS0yNlQxMjowMDowMFoiLCJpIjoib3JkXzEifQ
+      responses:
+        '200':
+          description: Страница списка заказов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListOrdersResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/orders/{id}:
+    get:
+      operationId: getOrderV1
+      tags:
+        - orders
+      summary: Получить заказ по идентификатору
+      description: Возвращает заказ по его уникальному идентификатору.
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+      responses:
+        '200':
+          description: Данные заказа
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders:
+    post:
+      operationId: createOrderLegacy
+      deprecated: true
+      tags:
+        - orders-legacy
+      summary: Создать заказ (устаревший путь)
+      description: Устаревший эндпоинт. Используйте POST /v1/orders. Возвращает заголовки Deprecation, Sunset и Link.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            example:
+              customer_id: cust_1
+              items:
+                - sku: book
+                  qty: 2
+                  price_cents: 1500
+      responses:
+        '201':
+          description: Заказ создан
+          headers:
+            Location:
+              description: URI созданного заказа
+              schema:
+                type: string
+                example: /orders/ord_1a2b3c4d
+            Idempotent-Replayed:
+              description: Присутствует со значением "true" при повторе по Idempotency-Key
+              schema:
+                type: string
+                enum:
+                  - 'true'
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Sunset:
+              $ref: '#/components/headers/Sunset'
+            Link:
+              $ref: '#/components/headers/SuccessorLink'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /orders/{id}:
+    get:
+      operationId: getOrderLegacy
+      deprecated: true
+      tags:
+        - orders-legacy
+      summary: Получить заказ по идентификатору (устаревший путь)
+      description: Устаревший эндпоинт. Используйте GET /v1/orders/{id}. Возвращает заголовки Deprecation, Sunset и Link.
+      parameters:
+        - $ref: '#/components/parameters/OrderID'
+      responses:
+        '200':
+          description: Данные заказа
+          headers:
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Sunset:
+              $ref: '#/components/headers/Sunset'
+            Link:
+              $ref: '#/components/headers/SuccessorLink'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  parameters:
+    OrderID:
+      name: id
+      in: path
+      required: true
+      description: Идентификатор заказа
+      schema:
+        type: string
+        example: ord_1a2b3c4d
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Уникальный ключ идемпотентности операции (печатный ASCII, до 255 символов)
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        example: 8f14e45f-ceea-4f6a-9b1e-1234567890ab
+
+  headers:
+    Deprecation:
+      description: Метка времени устаревания эндпоинта (RFC 9745)
+      schema:
+        type: string
+        example: '@1796947200'
+    Sunset:
+      description: Дата планируемого отключения эндпоинта (RFC 8594)
+      schema:
+        type: string
+        example: Thu, 01 Jul 2027 00:00:00 GMT
+    SuccessorLink:
+      description: Ссылка на актуальную версию ресурса
+      schema:
+        type: string
+        example: '</v1/orders>; rel="successor-version"'
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (битый JSON, неверный Idempotency-Key или курсор)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: bad_request
+              message: invalid request body
+              request_id: req_7f3a12bc
+    Unauthorized:
+      description: Отсутствует или невалиден токен доступа
+      headers:
+        WWW-Authenticate:
+          description: Схема аутентификации
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unauthorized
+              message: invalid or missing bearer token
+              request_id: req_7f3a12bc
+    Forbidden:
+      description: Недостаточно прав для выполнения операции
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: forbidden
+              message: access denied
+              request_id: req_7f3a12bc
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: not_found
+              message: order not found
+              request_id: req_7f3a12bc
+    MethodNotAllowed:
+      description: HTTP-метод не поддерживается для данного пути
+      headers:
+        Allow:
+          description: Разрешённые HTTP-методы
+          schema:
+            type: string
+            example: GET, POST
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: method_not_allowed
+              message: method not allowed
+              request_id: req_7f3a12bc
+    Conflict:
+      description: Конфликт выполнения (например, Idempotency-Key ещё обрабатывается)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: idempotency_key_in_use
+              message: request with this idempotency key is already in progress
+              request_id: req_7f3a12bc
+    PayloadTooLarge:
+      description: Превышен максимально допустимый размер тела запроса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: payload_too_large
+              message: request body too large
+              request_id: req_7f3a12bc
+    UnprocessableEntity:
+      description: Ошибка валидации данных или повторное использование Idempotency-Key с другим телом
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: validation_error
+              message: request validation failed
+              request_id: req_7f3a12bc
+              details:
+                - field: items[0].qty
+                  code: must_be_positive
+                  message: item quantity must be greater than zero
+    InternalError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: internal_error
+              message: internal server error
+              request_id: req_7f3a12bc
+
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          example: ok
+
+    Item:
+      type: object
+      required:
+        - sku
+        - qty
+        - price_cents
+      properties:
+        sku:
+          type: string
+          description: Артикул товара
+          example: book
+        qty:
+          type: integer
+          minimum: 1
+          description: Количество единиц товара
+          example: 2
+        price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Цена за единицу в минимальных денежных единицах
+          example: 1500
+
+    CreateOrderRequest:
+      type: object
+      required:
+        - customer_id
+        - items
+      properties:
+        customer_id:
+          type: string
+          minLength: 1
+          description: Идентификатор клиента
+          example: cust_1
+        items:
+          type: array
+          minItems: 1
+          description: Позиции заказа
+          items:
+            $ref: '#/components/schemas/Item'
+
+    Order:
+      type: object
+      required:
+        - id
+        - customer_id
+        - status
+        - items
+        - total_cents
+        - created_at
+      properties:
+        id:
+          type: string
+          description: Уникальный идентификатор заказа
+          example: ord_1a2b3c4d
+        customer_id:
+          type: string
+          description: Идентификатор клиента
+          example: cust_1
+        status:
+          type: string
+          enum:
+            - created
+            - paid
+            - shipped
+            - delivered
+            - cancelled
+          description: Текущий статус заказа
+          example: created
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        total_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Итоговая сумма заказа в минимальных денежных единицах
+          example: 3000
+        created_at:
+          type: string
+          format: date-time
+          description: Время создания заказа в UTC (RFC 3339)
+          example: '2026-12-12T10:00:00Z'
+
+    ListOrdersResponse:
+      type: object
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          description: Список заказов на странице
+          items:
+            $ref: '#/components/schemas/Order'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Курсор для следующей страницы или null, если страница последняя
+          example: eyJjIjoiMjAyNi0xMi0xMlQxMDowMDowMFoiLCJpIjoib3JkXzFhMmIzYzRkIn0
+
+    ErrorDetail:
+      type: object
+      required:
+        - field
+        - code
+        - message
+      properties:
+        field:
+          type: string
+          description: Поле запроса, в котором допущена ошибка
+          example: items[0].qty
+        code:
+          type: string
+          description: Машиночитаемый код нарушения
+          example: must_be_positive
+        message:
+          type: string
+          description: Человекочитаемое описание нарушения
+          example: item quantity must be greater than zero
+
+    ErrorBody:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum:
+            - bad_request
+            - validation_error
+            - not_found
+            - internal_error
+            - invalid_idempotency_key
+            - idempotency_key_reused
+            - idempotency_key_in_use
+            - invalid_cursor
+            - method_not_allowed
+            - payload_too_large
+            - unauthorized
+            - forbidden
+          description: Стабильный машиночитаемый код ошибки
+          example: validation_error
+        message:
+          type: string
+          description: Сообщение об ошибке
+          example: request validation failed
+        request_id:
+          type: string
+          description: Идентификатор запроса для трассировки
+          example: req_7f3a12bc
+        details:
+          type: array
+          description: Список ошибок по конкретным полям (присутствует при наличии нарушений)
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
