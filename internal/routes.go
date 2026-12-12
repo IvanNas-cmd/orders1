@@ -1,34 +1,39 @@
-// Package internal собирает маршруты приложения в одном месте.
-//
-// Контроллеры лежат по пакетам, а карта URL — здесь: по этому файлу видно
-// весь публичный интерфейс сервиса, не открывая двадцать пакетов.
 package internal
 
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
+	orderController "github.com/gulmix/orders/internal/controllers/http/order"
 	"github.com/gulmix/orders/internal/middlewares"
 )
 
-// InitRoutes собирает маршруты и оборачивает их общей обвязкой.
-//
-// Используется стандартный http.ServeMux: с Go 1.22 он умеет метод и
-// wildcard в паттерне («POST /orders», «GET /orders/{id}»), поэтому внешний
-// роутер на онбординге не нужен. Значение wildcard достаётся из запроса
-// через r.PathValue("id").
-func InitRoutes(logger *slog.Logger, health *healthController.Controller) http.Handler {
+var (
+	legacyDeprecatedAt = time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	legacySunsetAt     = time.Date(2027, 6, 12, 0, 0, 0, 0, time.UTC)
+)
+
+// InitRoutes собирает HTTP-маршрутизатор и оборачивает его в базовые middleware.
+func InitRoutes(logger *slog.Logger, health *healthController.Controller, orderCtrl *orderController.Controller) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", health.Health)
 
-	// Порядок обёрток важен, и читается он снизу вверх: request id появляется
-	// первым, чтобы попасть и в лог, и в ответ; логирование идёт следующим и
-	// потому видит любой запрос, включая тот, в котором хендлер паникует;
-	// recover — ближе всех к хендлеру, поэтому его ответ 500 успевает
-	// записаться в статус и попасть в ту же строку лога.
-	var h http.Handler = mux
+	// Актуальный публичный API v1
+	mux.HandleFunc("POST /v1/orders", orderCtrl.Create)
+	mux.HandleFunc("GET /v1/orders", orderCtrl.List)
+	mux.HandleFunc("GET /v1/orders/{id}", orderCtrl.GetByID)
+
+	// Устаревшие пути без /v1 — работают идентично, но отдают Deprecation, Sunset и Link
+	deprecated := func(h http.HandlerFunc) http.Handler {
+		return middlewares.Deprecated(legacyDeprecatedAt, legacySunsetAt, "/v1/orders", h)
+	}
+	mux.Handle("POST /orders", deprecated(orderCtrl.Create))
+	mux.Handle("GET /orders/{id}", deprecated(orderCtrl.GetByID))
+
+	h := middlewares.JSONMuxErrors(mux)
 	h = middlewares.Recover(logger, h)
 	h = middlewares.Logging(logger, h)
 	h = middlewares.RequestID(h)
