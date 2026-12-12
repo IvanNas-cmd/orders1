@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gulmix/orders/internal/middlewares"
 )
@@ -119,4 +120,26 @@ func TestОбрывОтветаПробрасывается(t *testing.T) {
 	}()
 
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders/1", nil))
+}
+
+func TestDeprecated(t *testing.T) {
+	depAt := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	sunsetAt := time.Date(2027, 6, 12, 0, 0, 0, 0, time.UTC)
+
+	h := middlewares.Deprecated(depAt, sunsetAt, "/v1/orders", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders", nil))
+
+	if got := rec.Header().Get("Deprecation"); got != "@1797033600" {
+		t.Errorf("Deprecation = %q, want @1797033600", got)
+	}
+	if got := rec.Header().Get("Sunset"); got != "Sat, 12 Jun 2027 00:00:00 GMT" {
+		t.Errorf("Sunset = %q, want Sat, 12 Jun 2027 00:00:00 GMT", got)
+	}
+	if got := rec.Header().Get("Link"); got != `</v1/orders>; rel="successor-version"` {
+		t.Errorf("Link = %q, want </v1/orders>; rel=\"successor-version\"", got)
+	}
 }
