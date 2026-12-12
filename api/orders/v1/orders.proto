@@ -14,6 +14,7 @@ service OrderService {
   // WatchOrder: первым сообщением — текущий статус, дальше — каждое
   // изменение. Поток закрывается сам после финального статуса.
   rpc WatchOrder(WatchOrderRequest) returns (stream WatchOrderResponse);
+  rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
 }
 
 enum OrderStatus {
@@ -43,6 +44,8 @@ message Order {
 message CreateOrderRequest {
   string customer_id = 1;
   repeated Item items = 2;
+  // Ключ идемпотентности. Тот же смысл, что у заголовка Idempotency-Key.
+  string request_id = 3;
 }
 
 message CreateOrderResponse {
@@ -74,4 +77,16 @@ message WatchOrderResponse {
   string order_id = 1;
   OrderStatus status = 2;
   google.protobuf.Timestamp changed_at = 3;
+}
+
+message ListOrdersRequest {
+  string customer_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+  // Пустая строка — страниц больше нет.
+  string next_page_token = 2;
 }

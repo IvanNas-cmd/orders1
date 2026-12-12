@@ -85,8 +85,21 @@ func (c *Controller) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Location", "/orders/"+order.ID)
+	w.Header().Set("Location", r.URL.Path+"/"+order.ID)
 	response.JSON(w, r, http.StatusCreated, toDTO(order))
+}
+
+// ListOrdersResponse описывает страницу списка заказов.
+type ListOrdersResponse struct {
+	Data       []OrderResponse `json:"data"`
+	NextCursor *string         `json:"next_cursor"`
+}
+
+func (c *Controller) List(w http.ResponseWriter, r *http.Request) {
+	response.JSON(w, r, http.StatusOK, ListOrdersResponse{
+		Data:       []OrderResponse{},
+		NextCursor: nil,
+	})
 }
 
 func (c *Controller) GetByID(w http.ResponseWriter, r *http.Request) {

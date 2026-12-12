@@ -3,21 +3,35 @@ package internal
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	healthController "github.com/gulmix/orders/internal/controllers/http/health"
-	orderController "github.com/gulmix/orders/internal/controllers/http/order" // 1. Импортируем наш контроллер
+	orderController "github.com/gulmix/orders/internal/controllers/http/order"
 	"github.com/gulmix/orders/internal/middlewares"
 )
 
-// 2. Добавляем orderCtrl в список аргументов функции
+var (
+	legacyDeprecatedAt = time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	legacySunsetAt     = time.Date(2027, 6, 12, 0, 0, 0, 0, time.UTC)
+)
+
+// InitRoutes собирает HTTP-маршрутизатор и оборачивает его в базовые middleware.
 func InitRoutes(logger *slog.Logger, health *healthController.Controller, orderCtrl *orderController.Controller) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", health.Health)
 
-	// 3. Регистрируем пути для заказов и привязываем их к методам контроллера
-	mux.HandleFunc("POST /orders", orderCtrl.Create)
-	mux.HandleFunc("GET /orders/{id}", orderCtrl.GetByID)
+	// Актуальный публичный API v1
+	mux.HandleFunc("POST /v1/orders", orderCtrl.Create)
+	mux.HandleFunc("GET /v1/orders", orderCtrl.List)
+	mux.HandleFunc("GET /v1/orders/{id}", orderCtrl.GetByID)
+
+	// Устаревшие пути без /v1 — работают идентично, но отдают Deprecation, Sunset и Link
+	deprecated := func(h http.HandlerFunc) http.Handler {
+		return middlewares.Deprecated(legacyDeprecatedAt, legacySunsetAt, "/v1/orders", h)
+	}
+	mux.Handle("POST /orders", deprecated(orderCtrl.Create))
+	mux.Handle("GET /orders/{id}", deprecated(orderCtrl.GetByID))
 
 	var h http.Handler = mux
 	h = middlewares.Recover(logger, h)

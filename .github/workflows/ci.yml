@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
@@ -37,6 +39,18 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: ${{ env.GOLANGCI_VERSION }}
+
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          version: "v1.50.0"
+
+      - name: Установить vacuum (OpenAPI linter)
+        run: go install github.com/daveshanley/vacuum@v0.16.10
+
+      - name: Проверка контрактов (buf lint, buf breaking, OpenAPI)
+        env:
+          BUF_BASE_REF: ${{ github.base_ref || 'main' }}
+        run: make lint-api
 
   test:
     name: Тесты
