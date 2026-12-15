@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,16 +14,17 @@ import (
 
 func TestRun_ConcurrencyLimit(t *testing.T) {
 	const (
-		limit   = 3
-		jobNum  = 15
-		jobTime = 20 * time.Millisecond
+		limit  = 3
+		jobNum = 15
 	)
 
 	var (
 		active         atomic.Int64
 		maxConcurrent  atomic.Int64
 		completedCount atomic.Int64
+		peakReached    sync.WaitGroup
 	)
+	peakReached.Add(limit)
 
 	jobs := make([]func(context.Context) error, jobNum)
 	for i := range jobs {
@@ -30,7 +32,6 @@ func TestRun_ConcurrencyLimit(t *testing.T) {
 			cur := active.Add(1)
 			defer active.Add(-1)
 
-			// Фиксируем максимальное количество параллельных задач
 			for {
 				oldMax := maxConcurrent.Load()
 				if cur <= oldMax || maxConcurrent.CompareAndSwap(oldMax, cur) {
@@ -38,7 +39,14 @@ func TestRun_ConcurrencyLimit(t *testing.T) {
 				}
 			}
 
-			time.Sleep(jobTime)
+			// Первые limit задач ждут друг друга, чтобы гарантировать реальную параллельность.
+			if i < limit {
+				peakReached.Done()
+				peakReached.Wait()
+			} else {
+				time.Sleep(5 * time.Millisecond)
+			}
+
 			completedCount.Add(1)
 			return nil
 		}
@@ -53,8 +61,8 @@ func TestRun_ConcurrencyLimit(t *testing.T) {
 		t.Errorf("expected %d completed jobs, got %d", jobNum, completedCount.Load())
 	}
 
-	if maxConcurrent.Load() > limit {
-		t.Errorf("concurrency limit exceeded: max concurrent was %d, limit was %d", maxConcurrent.Load(), limit)
+	if maxConcurrent.Load() != limit {
+		t.Errorf("expected peak concurrency == %d, got %d", limit, maxConcurrent.Load())
 	}
 
 	if active.Load() != 0 {
@@ -66,13 +74,17 @@ func TestRun_Cancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	const totalJobs = 20
-	const limit = 2
+	const (
+		totalJobs = 20
+		limit     = 2
+	)
 
 	var (
 		startedCount atomic.Int64
 		active       atomic.Int64
+		bothStarted  sync.WaitGroup
 	)
+	bothStarted.Add(limit)
 
 	jobs := make([]func(context.Context) error, totalJobs)
 	for i := range jobs {
@@ -81,12 +93,14 @@ func TestRun_Cancellation(t *testing.T) {
 			active.Add(1)
 			defer active.Add(-1)
 
-			// Вторая задача отменяет общий контекст
-			if started == 2 {
-				cancel()
+			if started <= limit {
+				bothStarted.Done()
+				bothStarted.Wait()
+				if started == limit {
+					cancel()
+				}
+				<-jobCtx.Done()
 			}
-
-			time.Sleep(20 * time.Millisecond)
 			return nil
 		}
 	}
@@ -100,8 +114,8 @@ func TestRun_Cancellation(t *testing.T) {
 		t.Errorf("expected context.Canceled in returned error, got: %v", err)
 	}
 
-	if startedCount.Load() >= totalJobs {
-		t.Errorf("expected some jobs to be canceled, but all %d started", startedCount.Load())
+	if startedCount.Load() != limit {
+		t.Errorf("expected exactly %d started jobs before cancel, got %d", limit, startedCount.Load())
 	}
 
 	if active.Load() != 0 {
@@ -133,6 +147,15 @@ func TestRun_ErrorAggregation(t *testing.T) {
 }
 
 func TestRun_EdgeCases(t *testing.T) {
+	t.Run("non-positive limit", func(t *testing.T) {
+		for _, n := range []int{0, -1, -10} {
+			err := workerpool.Run(context.Background(), n, nil)
+			if !errors.Is(err, workerpool.ErrInvalidLimit) {
+				t.Errorf("n=%d: expected ErrInvalidLimit, got %v", n, err)
+			}
+		}
+	})
+
 	t.Run("empty jobs", func(t *testing.T) {
 		err := workerpool.Run(context.Background(), 5, nil)
 		if err != nil {
@@ -165,7 +188,6 @@ func TestRun_EdgeCases(t *testing.T) {
 func BenchmarkRun(b *testing.B) {
 	for _, n := range []int{1, 4, 16, 64} {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
-			// Набор из 64 задач по 1 мс
 			jobs := make([]func(context.Context) error, 64)
 			for i := range jobs {
 				jobs[i] = func(ctx context.Context) error {
@@ -174,8 +196,7 @@ func BenchmarkRun(b *testing.B) {
 				}
 			}
 
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				_ = workerpool.Run(context.Background(), n, jobs)
 			}
 		})
