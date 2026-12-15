@@ -14,6 +14,13 @@ import (
 	"time"
 )
 
+var (
+	// ErrTLSPair возвращается, если задан только один из файлов сертификата и ключа.
+	ErrTLSPair = errors.New("ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE должны быть заданы вместе")
+	// ErrClientCAWithoutTLS возвращается, если задан client CA без серверных TLS-файлов.
+	ErrClientCAWithoutTLS = errors.New("ORDERS_TLS_CLIENT_CA_FILE требует, чтобы были заданы ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE")
+)
+
 // Config — все настройки сервиса в одном месте.
 type Config struct {
 	// HTTPAddr — адрес, который слушает HTTP-сервер, например ":8080".
@@ -61,11 +68,11 @@ func Load() (Config, error) {
 	cfg.TLSClientCAFile = os.Getenv("ORDERS_TLS_CLIENT_CA_FILE")
 
 	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
-		return Config{}, errors.New("ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE должны быть заданы вместе")
+		return Config{}, ErrTLSPair
 	}
 
 	if cfg.TLSClientCAFile != "" && (cfg.TLSCertFile == "" || cfg.TLSKeyFile == "") {
-		return Config{}, errors.New("ORDERS_TLS_CLIENT_CA_FILE требует, чтобы были заданы ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE")
+		return Config{}, ErrClientCAWithoutTLS
 	}
 
 	return cfg, nil

@@ -43,15 +43,22 @@ func run() error {
 	orderCtrl := orderController.NewController(service)
 	// ----------------------------------------------------
 
+	tlsConfig, err := httpServer.BuildTLSConfig(httpServer.TLSFiles{
+		CertFile:     cfg.TLSCertFile,
+		KeyFile:      cfg.TLSKeyFile,
+		ClientCAFile: cfg.TLSClientCAFile,
+	})
+	if err != nil {
+		return err
+	}
+
 	// 4. Передаем оба контроллера (health и orderCtrl) в маршрутизатор
 	srv := httpServer.NewServer(
 		cfg.HTTPAddr,
 		internal.InitRoutes(logger, health, orderCtrl),
 		logger,
 		cfg.ShutdownTimeout,
-		cfg.TLSCertFile,
-		cfg.TLSKeyFile,
-		cfg.TLSClientCAFile,
+		tlsConfig,
 	)
 
 	return srv.Run()

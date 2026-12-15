@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"testing"
@@ -16,10 +17,11 @@ import (
 // не тест.
 func TestLoad(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     map[string]string
-		want    Config
-		wantErr bool
+		name      string
+		env       map[string]string
+		want      Config
+		wantErr   bool
+		wantErrIs error
 	}{
 		{
 			name: "значения по умолчанию",
@@ -113,18 +115,20 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "задан только ORDERS_TLS_CERT_FILE — ошибка на старте",
+			name: "задан только ORDERS_TLS_CERT_FILE — ошибка парности TLS",
 			env: map[string]string{
 				"ORDERS_TLS_CERT_FILE": "/path/to/cert.pem",
 			},
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
 		},
 		{
-			name: "задан только ORDERS_TLS_KEY_FILE — ошибка на старте",
+			name: "задан только ORDERS_TLS_KEY_FILE — ошибка парности TLS",
 			env: map[string]string{
 				"ORDERS_TLS_KEY_FILE": "/path/to/key.pem",
 			},
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
 		},
 		{
 			name: "mTLS настроен корректно (заданы сертификат, ключ и client CA)",
@@ -143,19 +147,21 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
-			name: "задан ORDERS_TLS_CLIENT_CA_FILE без сертификатов сервера — ошибка на старте",
+			name: "задан ORDERS_TLS_CLIENT_CA_FILE без сертификатов сервера — ErrClientCAWithoutTLS",
 			env: map[string]string{
 				"ORDERS_TLS_CLIENT_CA_FILE": "/path/to/ca.pem",
 			},
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrClientCAWithoutTLS,
 		},
 		{
-			name: "задан ORDERS_TLS_CLIENT_CA_FILE и только ключ — ошибка на старте",
+			name: "задан ORDERS_TLS_CLIENT_CA_FILE и только ключ — срабатывает ErrTLSPair",
 			env: map[string]string{
 				"ORDERS_TLS_CLIENT_CA_FILE": "/path/to/ca.pem",
 				"ORDERS_TLS_KEY_FILE":       "/path/to/key.pem",
 			},
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
 		},
 	}
 
@@ -167,6 +173,9 @@ func TestLoad(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("Load() = %+v, ожидалась ошибка", got)
+				}
+				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+					t.Fatalf("Load() err = %v, ожидалось errors.Is(..., %v)", err, tt.wantErrIs)
 				}
 				return
 			}
