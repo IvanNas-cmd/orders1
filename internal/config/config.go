@@ -14,6 +14,12 @@ import (
 	"time"
 )
 
+// TLSConfig хранит пути к сертификату и приватному ключу сервера.
+type TLSConfig struct {
+	CertFile string
+	KeyFile  string
+}
+
 // Config — все настройки сервиса в одном месте.
 type Config struct {
 	// HTTPAddr — адрес, который слушает HTTP-сервер, например ":8080".
@@ -22,10 +28,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	// LogLevel — уровень логирования.
 	LogLevel slog.Level
-	// TLSCertFile — путь к файлу TLS-сертификата.
-	TLSCertFile string
-	// TLSKeyFile — путь к файлу приватного ключа TLS.
-	TLSKeyFile string
+	// TLS задаётся, если настроены оба файла сертификата и ключа; nil означает HTTP.
+	TLS *TLSConfig
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -54,11 +58,17 @@ func Load() (Config, error) {
 		cfg.LogLevel = lvl
 	}
 
-	cfg.TLSCertFile = os.Getenv("ORDERS_TLS_CERT_FILE")
-	cfg.TLSKeyFile = os.Getenv("ORDERS_TLS_KEY_FILE")
+	certFile := os.Getenv("ORDERS_TLS_CERT_FILE")
+	keyFile := os.Getenv("ORDERS_TLS_KEY_FILE")
 
-	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+	if (certFile == "") != (keyFile == "") {
 		return Config{}, errors.New("ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE должны быть заданы вместе")
+	}
+	if certFile != "" {
+		cfg.TLS = &TLSConfig{
+			CertFile: certFile,
+			KeyFile:  keyFile,
+		}
 	}
 
 	return cfg, nil

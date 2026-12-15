@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -108,8 +109,10 @@ func TestLoad(t *testing.T) {
 				HTTPAddr:        ":8080",
 				ShutdownTimeout: 10 * time.Second,
 				LogLevel:        slog.LevelInfo,
-				TLSCertFile:     "/path/to/cert.pem",
-				TLSKeyFile:      "/path/to/key.pem",
+				TLS: &TLSConfig{
+					CertFile: "/path/to/cert.pem",
+					KeyFile:  "/path/to/key.pem",
+				},
 			},
 		},
 		{
@@ -142,7 +145,7 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load() вернул неожиданную ошибку: %v", err)
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Load() = %+v, ожидалось %+v", got, tt.want)
 			}
 		})
