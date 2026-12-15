@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"testing"
@@ -16,10 +17,11 @@ import (
 // не тест.
 func TestLoad(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     map[string]string
-		want    Config
-		wantErr bool
+		name      string
+		env       map[string]string
+		want      Config
+		wantErr   bool
+		wantErrIs error
 	}{
 		{
 			name: "значения по умолчанию",
@@ -98,6 +100,69 @@ func TestLoad(t *testing.T) {
 			env:     map[string]string{"ORDERS_LOG_LEVEL": "trace"},
 			wantErr: true,
 		},
+		{
+			name: "TLS настроен корректно (заданы обе переменные)",
+			env: map[string]string{
+				"ORDERS_TLS_CERT_FILE": "/path/to/cert.pem",
+				"ORDERS_TLS_KEY_FILE":  "/path/to/key.pem",
+			},
+			want: Config{
+				HTTPAddr:        ":8080",
+				ShutdownTimeout: 10 * time.Second,
+				LogLevel:        slog.LevelInfo,
+				TLSCertFile:     "/path/to/cert.pem",
+				TLSKeyFile:      "/path/to/key.pem",
+			},
+		},
+		{
+			name: "задан только ORDERS_TLS_CERT_FILE — ошибка парности TLS",
+			env: map[string]string{
+				"ORDERS_TLS_CERT_FILE": "/path/to/cert.pem",
+			},
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
+		},
+		{
+			name: "задан только ORDERS_TLS_KEY_FILE — ошибка парности TLS",
+			env: map[string]string{
+				"ORDERS_TLS_KEY_FILE": "/path/to/key.pem",
+			},
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
+		},
+		{
+			name: "mTLS настроен корректно (заданы сертификат, ключ и client CA)",
+			env: map[string]string{
+				"ORDERS_TLS_CERT_FILE":      "/path/to/cert.pem",
+				"ORDERS_TLS_KEY_FILE":       "/path/to/key.pem",
+				"ORDERS_TLS_CLIENT_CA_FILE": "/path/to/ca.pem",
+			},
+			want: Config{
+				HTTPAddr:        ":8080",
+				ShutdownTimeout: 10 * time.Second,
+				LogLevel:        slog.LevelInfo,
+				TLSCertFile:     "/path/to/cert.pem",
+				TLSKeyFile:      "/path/to/key.pem",
+				TLSClientCAFile: "/path/to/ca.pem",
+			},
+		},
+		{
+			name: "задан ORDERS_TLS_CLIENT_CA_FILE без сертификатов сервера — ErrClientCAWithoutTLS",
+			env: map[string]string{
+				"ORDERS_TLS_CLIENT_CA_FILE": "/path/to/ca.pem",
+			},
+			wantErr:   true,
+			wantErrIs: ErrClientCAWithoutTLS,
+		},
+		{
+			name: "задан ORDERS_TLS_CLIENT_CA_FILE и только ключ — срабатывает ErrTLSPair",
+			env: map[string]string{
+				"ORDERS_TLS_CLIENT_CA_FILE": "/path/to/ca.pem",
+				"ORDERS_TLS_KEY_FILE":       "/path/to/key.pem",
+			},
+			wantErr:   true,
+			wantErrIs: ErrTLSPair,
+		},
 	}
 
 	for _, tt := range tests {
@@ -108,6 +173,9 @@ func TestLoad(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("Load() = %+v, ожидалась ошибка", got)
+				}
+				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+					t.Fatalf("Load() err = %v, ожидалось errors.Is(..., %v)", err, tt.wantErrIs)
 				}
 				return
 			}
@@ -131,7 +199,14 @@ func TestLoad(t *testing.T) {
 func setEnv(t *testing.T, env map[string]string) {
 	t.Helper()
 
-	for _, key := range []string{"ORDERS_HTTP_ADDR", "ORDERS_SHUTDOWN_TIMEOUT", "ORDERS_LOG_LEVEL"} {
+	for _, key := range []string{
+		"ORDERS_HTTP_ADDR",
+		"ORDERS_SHUTDOWN_TIMEOUT",
+		"ORDERS_LOG_LEVEL",
+		"ORDERS_TLS_CERT_FILE",
+		"ORDERS_TLS_KEY_FILE",
+		"ORDERS_TLS_CLIENT_CA_FILE",
+	} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatalf("не удалось снять %s: %v", key, err)

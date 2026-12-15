@@ -6,7 +6,10 @@ package http
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +17,48 @@ import (
 	"syscall"
 	"time"
 )
+
+// TLSFiles задаёт пути к файлам TLS и опционального клиентского CA (mTLS).
+type TLSFiles struct {
+	CertFile     string
+	KeyFile      string
+	ClientCAFile string
+}
+
+// BuildTLSConfig загружает пару сертификат/ключ и (если задан) клиентский CA
+// до запуска сервера. Возвращает (nil, nil), если TLS не настроен.
+func BuildTLSConfig(files TLSFiles) (*tls.Config, error) {
+	if files.CertFile == "" && files.KeyFile == "" {
+		return nil, nil
+	}
+
+	cert, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("загрузка TLS-сертификата: %w", err)
+	}
+
+	tlsConfig := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	}
+
+	if files.ClientCAFile != "" {
+		caCert, err := os.ReadFile(files.ClientCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("чтение клиентского CA: %w", err)
+		}
+
+		caPool := x509.NewCertPool()
+		if !caPool.AppendCertsFromPEM(caCert) {
+			return nil, fmt.Errorf("не удалось разобрать client CA из %s", files.ClientCAFile)
+		}
+
+		tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+		tlsConfig.ClientCAs = caPool
+	}
+
+	return tlsConfig, nil
+}
 
 // Server — HTTP-сервер сервиса вместе с его жизненным циклом.
 type Server struct {
@@ -23,14 +68,22 @@ type Server struct {
 }
 
 // NewServer собирает сервер с обязательными таймаутами.
+// tlsConfig == nil означает запуск по обычному HTTP.
 //
-// Без них медленный клиент держит соединение вечно. Подробный разбор —
+// Без таймаутов медленный клиент держит соединение вечно. Подробный разбор —
 // Модуль 12.
-func NewServer(addr string, handler http.Handler, logger *slog.Logger, shutdownTimeout time.Duration) *Server {
+func NewServer(
+	addr string,
+	handler http.Handler,
+	logger *slog.Logger,
+	shutdownTimeout time.Duration,
+	tlsConfig *tls.Config,
+) *Server {
 	return &Server{
 		server: &http.Server{
 			Addr:              addr,
 			Handler:           handler,
+			TLSConfig:         tlsConfig,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
 			WriteTimeout:      15 * time.Second,
@@ -49,8 +102,19 @@ func (s *Server) Run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		s.logger.Info("сервис запущен", slog.String("addr", s.server.Addr))
-		if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		var err error
+		if s.server.TLSConfig != nil {
+			s.logger.Info("сервис запущен с TLS",
+				slog.String("addr", s.server.Addr),
+				slog.Bool("mtls", s.server.TLSConfig.ClientCAs != nil),
+			)
+			err = s.server.ListenAndServeTLS("", "")
+		} else {
+			s.logger.Info("сервис запущен", slog.String("addr", s.server.Addr))
+			err = s.server.ListenAndServe()
+		}
+
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()

@@ -6,11 +6,19 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
+)
+
+var (
+	// ErrTLSPair возвращается, если задан только один из файлов сертификата и ключа.
+	ErrTLSPair = errors.New("ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE должны быть заданы вместе")
+	// ErrClientCAWithoutTLS возвращается, если задан client CA без серверных TLS-файлов.
+	ErrClientCAWithoutTLS = errors.New("ORDERS_TLS_CLIENT_CA_FILE требует, чтобы были заданы ORDERS_TLS_CERT_FILE и ORDERS_TLS_KEY_FILE")
 )
 
 // Config — все настройки сервиса в одном месте.
@@ -21,6 +29,12 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	// LogLevel — уровень логирования.
 	LogLevel slog.Level
+	// TLSCertFile — путь к файлу TLS-сертификата.
+	TLSCertFile string
+	// TLSKeyFile — путь к файлу приватного ключа TLS.
+	TLSKeyFile string
+	// TLSClientCAFile — путь к сертификату CA для проверки клиентов (mTLS).
+	TLSClientCAFile string
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -47,6 +61,18 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.LogLevel = lvl
+	}
+
+	cfg.TLSCertFile = os.Getenv("ORDERS_TLS_CERT_FILE")
+	cfg.TLSKeyFile = os.Getenv("ORDERS_TLS_KEY_FILE")
+	cfg.TLSClientCAFile = os.Getenv("ORDERS_TLS_CLIENT_CA_FILE")
+
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return Config{}, ErrTLSPair
+	}
+
+	if cfg.TLSClientCAFile != "" && (cfg.TLSCertFile == "" || cfg.TLSKeyFile == "") {
+		return Config{}, ErrClientCAWithoutTLS
 	}
 
 	return cfg, nil
