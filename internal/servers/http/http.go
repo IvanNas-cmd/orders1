@@ -6,7 +6,9 @@ package http
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,18 +17,31 @@ import (
 	"time"
 )
 
+// TLSConfig задаёт пути к сертификату и ключу TLS. Значение nil означает обычный HTTP.
+type TLSConfig struct {
+	CertFile string
+	KeyFile  string
+}
+
 // Server — HTTP-сервер сервиса вместе с его жизненным циклом.
 type Server struct {
 	server          *http.Server
 	logger          *slog.Logger
 	shutdownTimeout time.Duration
+	tlsCfg          *TLSConfig
 }
 
 // NewServer собирает сервер с обязательными таймаутами.
 //
 // Без них медленный клиент держит соединение вечно. Подробный разбор —
 // Модуль 12.
-func NewServer(addr string, handler http.Handler, logger *slog.Logger, shutdownTimeout time.Duration) *Server {
+func NewServer(
+	addr string,
+	handler http.Handler,
+	logger *slog.Logger,
+	shutdownTimeout time.Duration,
+	tlsCfg *TLSConfig,
+) *Server {
 	return &Server{
 		server: &http.Server{
 			Addr:              addr,
@@ -38,19 +53,41 @@ func NewServer(addr string, handler http.Handler, logger *slog.Logger, shutdownT
 		},
 		logger:          logger,
 		shutdownTimeout: shutdownTimeout,
+		tlsCfg:          tlsCfg,
 	}
 }
 
 // Run запускает сервер и блокируется до сигнала остановки или ошибки.
 func (s *Server) Run() error {
+	// Загружаем сертификат до запуска горутины и лога старта, чтобы
+	// битый путь или несовпадающая пара сразу возвращали ошибку.
+	if s.tlsCfg != nil {
+		cert, err := tls.LoadX509KeyPair(s.tlsCfg.CertFile, s.tlsCfg.KeyFile)
+		if err != nil {
+			return fmt.Errorf("загрузка TLS-сертификата: %w", err)
+		}
+		s.server.TLSConfig = &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+		}
+	}
+
 	// Слушаем сигналы остановки: SIGINT от Ctrl+C, SIGTERM от Docker и k8s.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {
-		s.logger.Info("сервис запущен", slog.String("addr", s.server.Addr))
-		if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		var err error
+		if s.server.TLSConfig != nil {
+			s.logger.Info("сервис запущен с TLS", slog.String("addr", s.server.Addr), slog.String("cert", s.tlsCfg.CertFile))
+			err = s.server.ListenAndServeTLS("", "")
+		} else {
+			s.logger.Info("сервис запущен", slog.String("addr", s.server.Addr))
+			err = s.server.ListenAndServe()
+		}
+
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
